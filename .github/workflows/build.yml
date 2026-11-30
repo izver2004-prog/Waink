@@ -1,4 +1,4 @@
-name: Build WAiNK APK
+ name: Build WAiNK APK
 
 # Собирает APK из ZIP-архива проекта, лежащего в корне репозитория (WAiNK.zip).
 # Если ZIP нет, но проект уже распакован в корне репозитория (есть settings.gradle.kts) — собирает его.
@@ -52,8 +52,17 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK (preinstalled on runner)
+        shell: bash
+        run: |
+          set +e
+          SDKM="$(command -v sdkmanager || true)"
+          [ -z "$SDKM" ] && SDKM="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          echo "sdkmanager: $SDKM"
+          yes | "$SDKM" --licenses > /dev/null 2>&1
+          "$SDKM" "platforms;android-35" "build-tools;34.0.0" "platform-tools"
+          echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > "$PROJECT_DIR/local.properties"
+          exit 0
 
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v4
