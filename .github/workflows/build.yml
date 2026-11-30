@@ -1,0 +1,96 @@
+name: Build WAiNK APK
+
+# Собирает APK из ZIP-архива проекта, лежащего в корне репозитория (WAiNK.zip).
+# Если ZIP нет, но проект уже распакован в корне репозитория (есть settings.gradle.kts) — собирает его.
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ls ./*.zip >/dev/null 2>&1; then
+            ZIP="$(ls -1 ./*.zip | head -n1)"
+            echo "Found archive: $ZIP"
+            rm -rf _src && mkdir _src
+            unzip -q "$ZIP" -d _src
+            SETTINGS="$(find _src -maxdepth 4 -name settings.gradle.kts -print -quit)"
+          elif [ -f settings.gradle.kts ]; then
+            echo "No ZIP found, building project from repository root"
+            SETTINGS="./settings.gradle.kts"
+          else
+            echo "::error title=Project not found::В корне репозитория нет ни *.zip с проектом, ни settings.gradle.kts. Загрузите WAiNK.zip в корень репозитория."
+            exit 1
+          fi
+          if [ -z "${SETTINGS:-}" ]; then
+            echo "::error title=Bad archive::В архиве не найден settings.gradle.kts. Проверьте, что ZIP содержит корень Gradle-проекта."
+            exit 1
+          fi
+          DIR="$(cd "$(dirname "$SETTINGS")" && pwd)"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $DIR"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build Debug and Release APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug assembleRelease --stacktrace --no-daemon
+
+      - name: Verify APK files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for v in debug release; do
+            if ! ls "$PROJECT_DIR"/app/build/outputs/apk/$v/*.apk >/dev/null 2>&1; then
+              echo "::error title=APK missing::Сборка $v завершилась без APK. Смотрите лог шага Build."
+              exit 1
+            fi
+          done
+          ls -lh "$PROJECT_DIR"/app/build/outputs/apk/*/*.apk
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: WAiNK-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: WAiNK-release-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Build failed hint
+        if: failure()
+        run: |
+          echo "::warning::Сборка не удалась. Откройте лог шага Build Debug and Release APK - первая строка, начинающаяся с 'e:', это ошибка компиляции."
